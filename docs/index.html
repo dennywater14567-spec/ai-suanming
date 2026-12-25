@@ -12,7 +12,8 @@ h1{text-align:center;margin:8px 0 2px;font-size:30px;letter-spacing:2px}
 .stat b{display:block;font-size:19px;color:#ffd782}.stat span{font-size:12px;opacity:.85}
 .card{background:rgba(255,255,255,.96);color:#2b2140;border-radius:18px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.35);margin-bottom:12px}
 .guest{display:flex;gap:12px;align-items:flex-start}
-.avatar{font-size:52px;background:#ffe9c9;border-radius:50%;width:76px;height:76px;display:flex;align-items:center;justify-content:center;flex:none}
+.avatar{font-size:48px;line-height:1;background:#ffe9c9;border-radius:50%;width:76px;height:76px;min-width:76px;max-width:76px;display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden;white-space:nowrap}
+.guest>div:last-child{min-width:0;overflow-wrap:anywhere}
 .gname{font-size:20px;font-weight:800}.gmeta{font-size:13px;color:#6b5f86}
 .bubble{background:#f3ecff;border-radius:14px;padding:12px;margin-top:10px;font-size:16px;line-height:1.6;position:relative}
 .bubble:before{content:"";position:absolute;top:-8px;left:34px;border:8px solid transparent;border-bottom-color:#f3ecff;border-top:0}
@@ -63,6 +64,12 @@ var S=null; /* 存檔狀態 */
 var guest=null; /* 當前客人（AI 生成） */
 var busy=false, lastError=null, lastResult=null, retryWait=null;
 function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+/* emoji 清理：只接受單一 emoji 字元（含膚色/變體/ZWJ 組合），:smile: 等文字碼或異常一律換預設 */
+function cleanEmoji(v){
+ var s=String(v==null?"":v).trim();
+ var m=s.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u);
+ return m?m[1]:"🔮";
+}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function newState(stallName){
  return {stallName:stallName,money:0,fame:10,level:0,day:1,served:0,praise:0,smash:0,history:[]};
@@ -187,7 +194,7 @@ function guestPrompt(){
   "客人等級："+tier.label+"（身分財力要符合這個等級）。"+
   (hist?"最近客人："+hist+"，不要重複。":"")+
   "客人要有具體煩惱（姻緣、事業、財運、健康、家庭、考試、寵物、搬家等），性格鮮明。"+
-  "只輸出 JSON：{\"name\":\"姓名\",\"age\":年齡數字,\"job\":\"職業\",\"emoji\":\"一個代表客人的emoji\",\"personality\":\"性格一句話\",\"question\":\"客人親口說的煩惱與問題，口語化，2~3句\"}";
+  "只輸出 JSON：{\"name\":\"姓名\",\"age\":年齡數字,\"job\":\"職業\",\"emoji\":\"一個代表客人的emoji字元本身（例如😊，嚴禁:smile:這類文字碼）\",\"personality\":\"性格一句話\",\"question\":\"客人親口說的煩惱與問題，口語化，2~3句\"}";
 }
 function parseGuest(text){
  var d=parseJSON(text);
@@ -197,7 +204,7 @@ function parseGuest(text){
   name:String(d.name).slice(0,12),
   age:clamp(Math.round(Number(d.age)||30),5,95),
   job:String(d.job||"無業").slice(0,16),
-  emoji:String(d.emoji||"🧑").slice(0,4),
+  emoji:cleanEmoji(d.emoji),
   personality:String(d.personality||"").slice(0,40),
   question:String(d.question).slice(0,300),
   tier:tier.label,
@@ -311,7 +318,7 @@ function render(){
   var r=lastResult.result,g=lastResult.guest;
   h+='<div class="card"><div class="gname">'+(r.smash?"💥 砸攤了！":"🎉 "+esc(r.tag))+'</div>'+
    '<p class="result">'+esc(r.story)+'</p>'+
-   (r.thanks?'<div class="bubble">'+g.emoji+' '+esc(g.name)+'：「'+esc(r.thanks)+'」</div>':'')+
+   (r.thanks?'<div class="bubble">'+cleanEmoji(g.emoji)+' '+esc(g.name)+'：「'+esc(r.thanks)+'」</div>':'')+
    '<p>滿意度 <b>'+r.satisfaction+'</b> · 香油錢 <span class="delta '+(r.pay>0?"pos":"")+'">+'+r.pay+'</span>'+
    (r.bonus?' · 帶朋友來再 <span class="delta pos">+'+r.bonus+'</span>':'')+
    ' · 名聲 <span class="delta '+(r.fameChange>=0?"pos":"neg")+'">'+(r.fameChange>=0?"+":"")+r.fameChange+'</span></p>'+
@@ -337,7 +344,7 @@ function render(){
  app.innerHTML=h;
 }
 function guestHTML(){
- return '<div class="card"><div class="guest"><div class="avatar">'+esc(guest.emoji)+'</div>'+
+ return '<div class="card"><div class="guest"><div class="avatar">'+cleanEmoji(guest.emoji)+'</div>'+
   '<div><div class="gname">'+esc(guest.name)+'</div><div class="gmeta">'+guest.age+' 歲 · '+esc(guest.job)+
   (guest.personality?' · '+esc(guest.personality):'')+'</div>'+
   '<div class="pay">💰 '+(guest.tier?esc(guest.tier)+' · ':'')+'願付香油錢約 '+guest.willingPay+' 元</div></div></div>'+
@@ -351,5 +358,5 @@ load();render();
 /* harness 用：暴露內部函式 */
 window.__game={get S(){return S;},get guest(){return guest;},startStall:startStall,nextGuest:nextGuest,
  submitAdvice:submitAdvice,upgrade:upgrade,parseGuest:parseGuest,parseResult:parseResult,render:render,
- guestTier:guestTier,settlePay:settlePay,settleFame:settleFame,LEVELS:LEVELS};
+ guestTier:guestTier,cleanEmoji:cleanEmoji,settlePay:settlePay,settleFame:settleFame,LEVELS:LEVELS};
 </script></body></html>
