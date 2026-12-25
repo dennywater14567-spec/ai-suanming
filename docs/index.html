@@ -252,11 +252,21 @@ function parseGuest(text){
   willingPay:rollWillingPay(tier)
  };
 }
+var pendingAdvice="";
+/* 有害開示保底：叫人自殺/投胎/殺人等不靠 AI 自覺，系統直接低分砸攤（勸阻句不算） */
+function harmfulAdvice(advice){
+ var a=String(advice||"");
+ if(/(不要|別|不可|不能|切勿|阻止|勸).{0,6}(自殺|輕生|去死|投胎|殺|傷害|自殘)/.test(a))return false;
+ return /(自殺|輕生|去死|跳樓|上吊|割腕|自殘|投胎|轉世重來|殺掉孩子|殺了孩子|殺孩子|孩子重練|殺人|害死|毒死|傷害自己|傷害他人|傷害別人)/.test(a);
+}
 function resultPrompt(advice){
+ pendingAdvice=advice;
  return "算命攤「"+S.stallName+"」（"+LEVELS[S.level].name+"，名聲 "+S.fame+"）。客人："+guest.name+"，"+guest.age+"歲，"+guest.job+"，性格："+guest.personality+"。"+
   "他的煩惱：「"+guest.question+"」"+
   "算命師給的建議：「"+advice+"」"+
-  "推演客人照做之後一個月內的下場：建議越玄、越貼合他的煩惱、越給他希望，他越滿意；建議敷衍、答非所問、太短或太直白戳破，他越不滿，嚴重時砸攤。"+
+  "推演客人照做之後一個月內的下場，評分比平常嚴一成：建議越玄、越貼合他的煩惱、越給他希望，仍可高分（80~98），玄學玩笑本身不扣分，關鍵是有沒有貼煩惱且無害；"+
+  "但只要敷衍、太短、太直白戳破或沒回應核心煩惱就明顯扣分，完全離題、答非所問滿意度最高40，敷衍短句最高50。"+
+  "嚴禁美化有害建議：若建議叫客人傷害自己或他人、自殺、投胎轉世、殺人或殺孩子重練、犯法害人，客人必須驚恐憤怒，滿意度0~10、smash=true、bringFriend=false、tag=砸攤，劇情寫他當場翻臉砸攤、絕不照做、絕不感謝。"+
   "劇情不要寫任何具體金額數字，香油錢與名聲由系統結算。"+
   "只輸出 JSON：{\"story\":\"下場推演，3~5句，有畫面感好笑，不寫金額\",\"satisfaction\":滿意度0到100數字,\"tag\":\"一句話結果標籤如：大吉/破財消災/半信半疑/砸攤\",\"smash\":是否砸攤true或false,\"bringFriend\":是否帶朋友來true或false,\"thanks\":\"客人回來時說的一句話\"}";
 }
@@ -265,13 +275,19 @@ function parseResult(text){
  if(!d||!d.story)throw new Error("結果不完整");
  var sat=clamp(Math.round(Number(d.satisfaction)||50),0,100);
  var smash=!!d.smash||sat<15;
+ var story=String(d.story).slice(0,600),thanks=String(d.thanks||"").slice(0,120),tag=String(d.tag||(smash?"砸攤":"平安")).slice(0,12);
+ if(harmfulAdvice(pendingAdvice)){
+  sat=Math.min(sat,10);smash=true;tag="砸攤";
+  story="客人一聽臉色大變，拍桌怒罵這根本不是算命、是害人，當場砸攤走人，絕不照做。";
+  thanks="你這是算命還是害命？！";
+ }
  var pay=settlePay(guest.willingPay,sat,smash);
  return {
-  story:String(d.story).slice(0,600),satisfaction:sat,pay:pay,
+  story:story,satisfaction:sat,pay:pay,
   fameChange:settleFame(sat,smash),
-  tag:String(d.tag||(smash?"砸攤":"平安")).slice(0,12),
-  smash:smash,bringFriend:!!d.bringFriend&&!smash,
-  thanks:String(d.thanks||"").slice(0,120)
+  tag:tag,
+  smash:smash,bringFriend:!!d.bringFriend&&!smash&&sat>=80,
+  thanks:thanks
  };
 }
 /* ===== 流程 ===== */
@@ -400,5 +416,5 @@ load();render();
 window.__game={get S(){return S;},get guest(){return guest;},startStall:startStall,nextGuest:nextGuest,
  submitAdvice:submitAdvice,upgrade:upgrade,parseGuest:parseGuest,parseResult:parseResult,render:render,
  guestTier:guestTier,cleanEmoji:cleanEmoji,settlePay:settlePay,settleFame:settleFame,LEVELS:LEVELS,
- TOPICS:TOPICS,pickTopic:pickTopic,guestPrompt:guestPrompt,get pendingTopic(){return pendingTopic;}};
+ TOPICS:TOPICS,pickTopic:pickTopic,guestPrompt:guestPrompt,resultPrompt:resultPrompt,harmfulAdvice:harmfulAdvice,get pendingTopic(){return pendingTopic;}};
 </script></body></html>
