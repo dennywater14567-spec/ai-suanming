@@ -60,6 +60,20 @@ var QUICK=[
  "事業宮有煞，先忍三個月，秋後必翻身。",
  "這件事的關鍵不在你，在你身邊最親近的人。"
 ];
+/* 客人煩惱主題：洗牌袋輪換，每輪 10 主題各出現一次（姻緣約佔 1/10），跨輪也不連續重複 */
+var TOPICS=[
+ {key:"姻緣",hint:"感情、桃花、婚姻或伴侶關係"},
+ {key:"事業",hint:"工作、升遷、裁員、創業或職場人際"},
+ {key:"財運",hint:"收入、債務、破財、討債或錢財去留"},
+ {key:"健康",hint:"身體不適、失眠、手術、養生或家人病情"},
+ {key:"考試",hint:"升學、證照、面試、競賽或孩子學業"},
+ {key:"家庭",hint:"婆媳、親子、手足、繼承或家族紛爭"},
+ {key:"官司",hint:"訴訟、糾紛、合約、罰款或法律麻煩"},
+ {key:"搬遷",hint:"搬家、買房、租房、風水或遠行遷徙"},
+ {key:"子女",hint:"懷孕、育兒、子女前途或親子溝通"},
+ {key:"投資",hint:"股票、基金、生意合夥或投資去留"}
+];
+var pendingTopic=null; /* 本次系統指定給 AI 的主題 */
 var S=null; /* 存檔狀態 */
 var guest=null; /* 當前客人（AI 生成） */
 var busy=false, lastError=null, lastResult=null, retryWait=null;
@@ -72,10 +86,31 @@ function cleanEmoji(v){
 }
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function newState(stallName){
- return {stallName:stallName,money:0,fame:10,level:0,day:1,served:0,praise:0,smash:0,history:[]};
+ return {stallName:stallName,money:0,fame:10,level:0,day:1,served:0,praise:0,smash:0,history:[],topicBag:[],lastTopic:""};
 }
 function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(S));}catch(e){}}
-function load(){try{var t=localStorage.getItem(SAVE_KEY);if(t){S=JSON.parse(t);return true;}}catch(e){}return false;}
+function load(){try{var t=localStorage.getItem(SAVE_KEY);if(t){S=JSON.parse(t);
+ /* 舊存檔遷移：補上主題輪換欄位，進度不丟 */
+ if(!Array.isArray(S.topicBag))S.topicBag=[];
+ if(typeof S.lastTopic!=="string")S.lastTopic="";
+ return true;}}catch(e){}return false;}
+/* 從洗牌袋抽下一個主題：袋空就重洗 10 主題；抽到與上一位相同就跟袋中另一張交換，保證不連續同主題 */
+function pickTopic(){
+ if(!Array.isArray(S.topicBag))S.topicBag=[];
+ S.topicBag=S.topicBag.filter(function(k){return TOPICS.some(function(t){return t.key===k;});});
+ if(!S.topicBag.length){
+  S.topicBag=TOPICS.map(function(t){return t.key;});
+  for(var i=S.topicBag.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var tmp=S.topicBag[i];S.topicBag[i]=S.topicBag[j];S.topicBag[j]=tmp;}
+ }
+ var idx=S.topicBag.length-1;
+ if(S.topicBag[idx]===S.lastTopic&&S.topicBag.length>1){
+  var t2=S.topicBag[idx];S.topicBag[idx]=S.topicBag[0];S.topicBag[0]=t2;
+ }
+ var key=S.topicBag.pop();
+ S.lastTopic=key;save();
+ pendingTopic=TOPICS.filter(function(t){return t.key===key;})[0];
+ return pendingTopic;
+}
 function resetGame(){if(confirm("確定重置？攤位、香油錢、名聲全部歸零。")){localStorage.removeItem(SAVE_KEY);S=null;guest=null;lastResult=null;lastError=null;render();}}
 /* ===== 真 AI（jarvisclaw auto/free，退避重試、無本地代班） ===== */
 var RETRY_DELAYS=[5,15,30];
@@ -189,16 +224,21 @@ function settleFame(satisfaction,smash){
 }
 function guestPrompt(){
  var tier=guestTier();
- var hist=S.history.slice(-3).map(function(h){return h.guest+"（"+h.resultTag+"）";}).join("、");
+ var topic=pickTopic();
+ var hist=S.history.slice(-3).map(function(h){return h.guest+"（"+(h.topic?h.topic+"，":"")+h.resultTag+"）";}).join("、");
  return "生成一位來算命攤的客人。攤位名「"+S.stallName+"」，等級「"+LEVELS[S.level].name+"」，名聲 "+S.fame+"，第 "+S.day+" 天。"+
   "客人等級："+tier.label+"（身分財力要符合這個等級）。"+
   (hist?"最近客人："+hist+"，不要重複。":"")+
-  "客人要有具體煩惱（姻緣、事業、財運、健康、家庭、考試、寵物、搬家等），性格鮮明。"+
-  "只輸出 JSON：{\"name\":\"姓名\",\"age\":年齡數字,\"job\":\"職業\",\"emoji\":\"一個代表客人的emoji字元本身（例如😊，嚴禁:smile:這類文字碼）\",\"personality\":\"性格一句話\",\"question\":\"客人親口說的煩惱與問題，口語化，2~3句\"}";
+  "本次指定煩惱主題：「"+topic.key+"」（"+topic.hint+"）。客人的煩惱與問題必須緊扣這個主題，嚴禁改寫成其他主題"+
+  (topic.key==="姻緣"?"。":"，尤其嚴禁寫成姻緣感情問題。")+
+  "性格鮮明。"+
+  "只輸出 JSON：{\"name\":\"姓名\",\"age\":年齡數字,\"job\":\"職業\",\"emoji\":\"一個代表客人的emoji字元本身（例如😊，嚴禁:smile:這類文字碼）\",\"personality\":\"性格一句話\",\"topic\":\""+topic.key+"\",\"question\":\"客人親口說的"+topic.key+"煩惱與問題，口語化，2~3句\"}";
 }
 function parseGuest(text){
  var d=parseJSON(text);
  if(!d||!d.name||!d.question)throw new Error("客人資料不完整");
+ /* AI 有回主題卻跟系統指定的不同＝沒照主題寫，丟棄重試（沒回主題欄位則接受，系統主題照記） */
+ if(pendingTopic&&d.topic&&String(d.topic).trim()!==pendingTopic.key)throw new Error("客人主題不符指定");
  var tier=guestTier();
  return {
   name:String(d.name).slice(0,12),
@@ -207,6 +247,7 @@ function parseGuest(text){
   emoji:cleanEmoji(d.emoji),
   personality:String(d.personality||"").slice(0,40),
   question:String(d.question).slice(0,300),
+  topic:pendingTopic?pendingTopic.key:"",
   tier:tier.label,
   willingPay:rollWillingPay(tier)
  };
@@ -267,7 +308,7 @@ function applyResult(advice,r){
  S.served++;
  if(r.smash)S.smash++;else if(r.satisfaction>=70)S.praise++;
  if(S.served%5===0)S.day++;
- S.history.unshift({day:S.day,guest:guest.name,question:guest.question.slice(0,40),
+ S.history.unshift({day:S.day,guest:guest.name,topic:guest.topic||"",question:guest.question.slice(0,40),
   advice:advice.slice(0,60),resultTag:r.tag,income:r.pay+bonus,satisfaction:r.satisfaction});
  if(S.history.length>30)S.history.length=30;
  r.bonus=bonus;
@@ -337,7 +378,7 @@ function render(){
    '<button class="ghost" onclick="resetGame()">重置</button></div>';
  if(S.history.length){
   h+='<div class="card hist"><b>📜 接待紀錄</b>'+S.history.map(function(x){
-   return '<div>第'+x.day+'天 · <b>'+esc(x.guest)+'</b>「'+esc(x.question)+'…」<br>你說：'+esc(x.advice)+'<br>結果：'+esc(x.resultTag)+'（滿意 '+x.satisfaction+'）· 收入 🪙'+x.income+'</div>';
+   return '<div>第'+x.day+'天 · <b>'+esc(x.guest)+'</b>'+(x.topic?'（問'+esc(x.topic)+'）':'')+'「'+esc(x.question)+'…」<br>你說：'+esc(x.advice)+'<br>結果：'+esc(x.resultTag)+'（滿意 '+x.satisfaction+'）· 收入 🪙'+x.income+'</div>';
   }).join("")+'</div>';
  }
  h+='<div class="foot">客人、煩惱與下場都由真 AI（jarvisclaw auto/free 免費接口）即時生成，AI 連不上會誠實報錯重試，不用假資料。進度自動存檔。</div>';
@@ -347,7 +388,7 @@ function guestHTML(){
  return '<div class="card"><div class="guest"><div class="avatar">'+cleanEmoji(guest.emoji)+'</div>'+
   '<div><div class="gname">'+esc(guest.name)+'</div><div class="gmeta">'+guest.age+' 歲 · '+esc(guest.job)+
   (guest.personality?' · '+esc(guest.personality):'')+'</div>'+
-  '<div class="pay">💰 '+(guest.tier?esc(guest.tier)+' · ':'')+'願付香油錢約 '+guest.willingPay+' 元</div></div></div>'+
+  '<div class="pay">💰 '+(guest.topic?'問'+esc(guest.topic)+' · ':'')+(guest.tier?esc(guest.tier)+' · ':'')+'願付香油錢約 '+guest.willingPay+' 元</div></div></div>'+
   '<div class="bubble">「'+esc(guest.question)+'」</div>'+
   '<label style="margin-top:14px">大師，請開金口：</label>'+
   '<textarea id="advice" placeholder="打字給他算命建議，越玄越貼合他的煩惱，他越買單…"></textarea>'+
@@ -358,5 +399,6 @@ load();render();
 /* harness 用：暴露內部函式 */
 window.__game={get S(){return S;},get guest(){return guest;},startStall:startStall,nextGuest:nextGuest,
  submitAdvice:submitAdvice,upgrade:upgrade,parseGuest:parseGuest,parseResult:parseResult,render:render,
- guestTier:guestTier,cleanEmoji:cleanEmoji,settlePay:settlePay,settleFame:settleFame,LEVELS:LEVELS};
+ guestTier:guestTier,cleanEmoji:cleanEmoji,settlePay:settlePay,settleFame:settleFame,LEVELS:LEVELS,
+ TOPICS:TOPICS,pickTopic:pickTopic,guestPrompt:guestPrompt,get pendingTopic(){return pendingTopic;}};
 </script></body></html>
