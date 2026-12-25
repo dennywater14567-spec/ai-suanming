@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>AI算命攤</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:linear-gradient(180deg,#1a1033,#3b1d5e 60%,#5e2a4d);color:#fff;min-height:100vh}
+.wrap{max-width:560px;margin:0 auto;padding:14px}
+h1{text-align:center;margin:8px 0 2px;font-size:30px;letter-spacing:2px}
+.sub{text-align:center;opacity:.85;font-size:13px;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.stat{background:rgba(255,255,255,.1);border:1px solid rgba(255,215,130,.35);border-radius:12px;padding:8px;text-align:center}
+.stat b{display:block;font-size:19px;color:#ffd782}.stat span{font-size:12px;opacity:.85}
+.card{background:rgba(255,255,255,.96);color:#2b2140;border-radius:18px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.35);margin-bottom:12px}
+.guest{display:flex;gap:12px;align-items:flex-start}
+.avatar{font-size:52px;background:#ffe9c9;border-radius:50%;width:76px;height:76px;display:flex;align-items:center;justify-content:center;flex:none}
+.gname{font-size:20px;font-weight:800}.gmeta{font-size:13px;color:#6b5f86}
+.bubble{background:#f3ecff;border-radius:14px;padding:12px;margin-top:10px;font-size:16px;line-height:1.6;position:relative}
+.bubble:before{content:"";position:absolute;top:-8px;left:34px;border:8px solid transparent;border-bottom-color:#f3ecff;border-top:0}
+.pay{margin-top:8px;font-size:13px;color:#8a6d1f;font-weight:700}
+textarea,input{width:100%;font-size:16px;padding:12px;border-radius:12px;border:2px solid #d9c8ff;font-family:inherit}
+textarea{min-height:96px;resize:vertical}
+button{font-family:inherit;cursor:pointer;border:0;border-radius:12px;padding:13px 16px;font-size:16px;font-weight:800}
+.big{width:100%;background:linear-gradient(90deg,#ff9d3c,#ff5e7a);color:#fff;font-size:18px;margin-top:10px}
+.big:disabled{opacity:.5}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.quick button{background:#efe6ff;color:#5b3a9e;font-size:13px;padding:8px 10px;font-weight:600}
+.row{display:flex;gap:8px}.row button{flex:1}
+.ghost{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.4)}
+.result{line-height:1.7;font-size:16px}
+.delta{font-weight:800}.pos{color:#1d9e57}.neg{color:#d93b3b}
+.hist{font-size:13px;line-height:1.6}
+.hist div{border-top:1px dashed #d9c8ff;padding:8px 0}
+.err{background:#ffe3e3;color:#8c1d1d;border-radius:12px;padding:12px;line-height:1.6}
+.loading{text-align:center;padding:26px;font-size:17px}
+.spin{display:inline-block;animation:s 1.2s linear infinite;font-size:34px}
+@keyframes s{to{transform:rotate(360deg)}}
+.foot{text-align:center;font-size:12px;opacity:.7;padding:10px;line-height:1.6}
+label{font-size:14px;font-weight:700;display:block;margin-bottom:6px}
+</style></head><body><div class="wrap" id="app"></div>
+<script>
+"use strict";
+var SAVE_KEY="ai-suanming-save-v1";
+var LEVELS=[
+ {name:"路邊攤",cost:0,mult:1},
+ {name:"廟口名攤",cost:300,mult:1.5},
+ {name:"大師殿堂",cost:1000,mult:2.2},
+ {name:"國師府",cost:3000,mult:3.2},
+ {name:"天機閣",cost:8000,mult:4.5},
+ {name:"仙人洞府",cost:40000,mult:6},
+ {name:"天庭御用",cost:120000,mult:8.5}
+];
+var QUICK=[
+ "施主印堂發亮，近日必有貴人相助，切記多行善事。",
+ "此事急不得，三日內必有轉機，靜候佳音。",
+ "卦象顯示破財在即，錢財勿借人，守住就是賺。",
+ "紅鸞星動，緣分就在身邊，勇敢開口便成。",
+ "你命中有貴人，往東走、穿紅衣，好運自來。",
+ "前世因果未了，多燒香、多放生，厄運自散。",
+ "事業宮有煞，先忍三個月，秋後必翻身。",
+ "這件事的關鍵不在你，在你身邊最親近的人。"
+];
+var S=null; /* 存檔狀態 */
+var guest=null; /* 當前客人（AI 生成） */
+var busy=false, lastError=null, lastResult=null, retryWait=null;
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function newState(stallName){
+ return {stallName:stallName,money:0,fame:10,level:0,day:1,served:0,praise:0,smash:0,history:[]};
+}
+function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(S));}catch(e){}}
+function load(){try{var t=localStorage.getItem(SAVE_KEY);if(t){S=JSON.parse(t);return true;}}catch(e){}return false;}
+function resetGame(){if(confirm("確定重置？攤位、香油錢、名聲全部歸零。")){localStorage.removeItem(SAVE_KEY);S=null;guest=null;lastResult=null;lastError=null;render();}}
+/* ===== 真 AI（jarvisclaw auto/free，退避重試、無本地代班） ===== */
+var RETRY_DELAYS=[5,15,30];
+function aiError(kind,msg){var e=new Error(msg);e.kind=kind;return e;}
+function describeAIError(e){
+ if(e&&e.kind==="rate")return "免費 AI 接口限流了（每小時有次數上限）。等幾分鐘會自己恢復，或換網路（Wi-Fi 切行動數據）換個 IP 立刻繼續。";
+ if(e&&e.kind==="network")return "手機網路連不上 AI 接口。檢查網路，或換 Wi-Fi／行動數據再試。";
+ if(e&&e.kind==="timeout")return "AI 接口等太久沒回應，稍等一下再試。";
+ if(e&&e.kind==="parse")return "AI 回傳的內容格式不完整，重新來一次。";
+ return "AI 接口回應異常（"+(e&&e.message?e.message:e)+"），稍等一下再試。";
+}
+function skipRetryWait(){if(!retryWait)return;clearInterval(retryWait.timer);var r=retryWait.resolve;retryWait=null;r();}
+function waitRetry(seconds,attempt,reason){
+ if(seconds<=0)return Promise.resolve();
+ return new Promise(function(resolve){
+  retryWait={left:seconds,attempt:attempt,reason:reason,resolve:resolve,timer:null};
+  render();
+  retryWait.timer=setInterval(function(){
+   if(!retryWait)return;retryWait.left--;
+   if(retryWait.left<=0){skipRetryWait();return;}
+   var el=document.getElementById("retryStatus");
+   if(el)el.textContent=retryText();
+  },1000);
+ });
+}
+function retryText(){return "AI 連不上："+retryWait.reason+"\n"+retryWait.left+" 秒後自動重試（第 "+retryWait.attempt+" 次，共 4 次）。進度不會丟。";}
+function callAIOnce(prompt){
+ var ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
+ var timer=ctrl?setTimeout(function(){ctrl.abort();},75000):null;
+ return fetch("https://api.jarvisclaw.ai/v1/chat/completions",{
+  method:"POST",headers:{"Content-Type":"application/json"},
+  signal:ctrl?ctrl.signal:undefined,
+  body:JSON.stringify({model:"auto/free",temperature:1.0,max_tokens:900,
+   messages:[{role:"system",content:"你是一台算命攤遊戲引擎。永遠用繁體中文，人物鮮活、結果有畫面感又好笑。只輸出 JSON，不要任何其他文字、不要 markdown。"},
+             {role:"user",content:prompt}]})
+ }).then(function(r){
+  if(timer)clearTimeout(timer);
+  if(r.status===429)throw aiError("rate","429 限流");
+  if(!r.ok)throw aiError("http","AI 接口回應 "+r.status);
+  return r.json();
+ }).then(function(j){
+  var t=j&&j.choices&&j.choices[0]&&j.choices[0].message?j.choices[0].message.content:"";
+  if(!t)throw aiError("parse","AI 沒有回傳內容");
+  return t;
+ }).catch(function(e){
+  if(timer)clearTimeout(timer);
+  if(e&&e.kind)throw e;
+  if(e&&e.name==="AbortError")throw aiError("timeout","逾時");
+  throw aiError("network",e&&e.message?e.message:"連不上");
+ });
+}
+function callAI(prompt,parseFn){
+ var attempt=0;
+ function tryOnce(){
+  attempt++;
+  return callAIOnce(prompt).then(function(text){
+   if(parseFn){try{return parseFn(text);}catch(e){throw aiError("parse",e.message);}}
+   return text;
+  }).catch(function(e){
+   if(attempt>RETRY_DELAYS.length)throw e;
+   return waitRetry(RETRY_DELAYS[attempt-1],attempt+1,describeAIError(e)).then(tryOnce);
+  });
+ }
+ return tryOnce();
+}
+/* 容錯 JSON 解析：剝 markdown、抓大括號、修尾逗號與單引號 */
+function parseJSON(text){
+ var t=String(text).replace(/```json|```/g,"").trim();
+ var a=t.indexOf("{"),b=t.lastIndexOf("}");
+ if(a>=0&&b>a){
+  var cand=t.slice(a,b+1).replace(/,\s*([}\]])/g,"$1");
+  try{return JSON.parse(cand);}catch(e){}
+  try{return JSON.parse(cand.replace(/'/g,'"'));}catch(e){}
+  /* 截斷修復：補上缺的引號與括號 */
+  var fix=cand,quotes=(fix.match(/"/g)||[]).length;
+  if(quotes%2===1)fix+='"';
+  var open=(fix.match(/{/g)||[]).length,close=(fix.match(/}/g)||[]).length;
+  for(var i=0;i<open-close;i++)fix+="}";
+  try{return JSON.parse(fix.replace(/,\s*}/g,"}"));}catch(e){}
+ }
+ throw new Error("AI 回傳格式不完整");
+}
+function guestTier(){
+ if(S.fame>=80)return {label:"權貴名流",pay:[10000,40000]};
+ if(S.fame>=50)return {label:"富商老闆",pay:[4000,15000]};
+ if(S.fame>=25)return {label:"小康人家",pay:[1000,5000]};
+ return {label:"市井小民",pay:[200,1500]};
+}
+/* 香油錢由系統結算（不讓 AI 給吉利數字）：願付金額在客級範圍內隨機，避開 880/888 等尾數 */
+function rollWillingPay(tier){
+ var v=tier.pay[0]+Math.floor(Math.random()*(tier.pay[1]-tier.pay[0]+1));
+ v=Math.round(v/10)*10;
+ if(v%100===80||v%100===88||v%1000===888||v%1000===666)v+=37;
+ return clamp(v,tier.pay[0],tier.pay[1]+37);
+}
+/* 實付 = 願付 × 滿意度係數：滿意 34 約付六成、70 約九成五、100 付 1.25 倍（超過願付） */
+function settlePay(willingPay,satisfaction,smash){
+ if(smash)return 0;
+ var v=Math.round(willingPay*(0.25+satisfaction/100)/10)*10;
+ if(v%100===80||v%100===88||v%1000===888||v%1000===666)v+=37;
+ return Math.max(0,v);
+}
+/* 名聲變化由系統依滿意度結算，與畫面數字對帳 */
+function settleFame(satisfaction,smash){
+ if(smash)return -8;
+ if(satisfaction>=85)return 6;
+ if(satisfaction>=70)return 4;
+ if(satisfaction>=50)return 2;
+ if(satisfaction>=35)return -2;
+ return -4;
+}
+function guestPrompt(){
+ var tier=guestTier();
+ var hist=S.history.slice(-3).map(function(h){return h.guest+"（"+h.resultTag+"）";}).join("、");
+ return "生成一位來算命攤的客人。攤位名「"+S.stallName+"」，等級「"+LEVELS[S.level].name+"」，名聲 "+S.fame+"，第 "+S.day+" 天。"+
+  "客人等級："+tier.label+"（身分財力要符合這個等級）。"+
+  (hist?"最近客人："+hist+"，不要重複。":"")+
+  "客人要有具體煩惱（姻緣、事業、財運、健康、家庭、考試、寵物、搬家等），性格鮮明。"+
+  "只輸出 JSON：{\"name\":\"姓名\",\"age\":年齡數字,\"job\":\"職業\",\"emoji\":\"一個代表客人的emoji\",\"personality\":\"性格一句話\",\"question\":\"客人親口說的煩惱與問題，口語化，2~3句\"}";
+}
+function parseGuest(text){
+ var d=parseJSON(text);
+ if(!d||!d.name||!d.question)throw new Error("客人資料不完整");
+ var tier=guestTier();
+ return {
+  name:String(d.name).slice(0,12),
+  age:clamp(Math.round(Number(d.age)||30),5,95),
+  job:String(d.job||"無業").slice(0,16),
+  emoji:String(d.emoji||"🧑").slice(0,4),
+  personality:String(d.personality||"").slice(0,40),
+  question:String(d.question).slice(0,300),
+  tier:tier.label,
+  willingPay:rollWillingPay(tier)
+ };
+}
+function resultPrompt(advice){
+ return "算命攤「"+S.stallName+"」（"+LEVELS[S.level].name+"，名聲 "+S.fame+"）。客人："+guest.name+"，"+guest.age+"歲，"+guest.job+"，性格："+guest.personality+"。"+
+  "他的煩惱：「"+guest.question+"」"+
+  "算命師給的建議：「"+advice+"」"+
+  "推演客人照做之後一個月內的下場：建議越玄、越貼合他的煩惱、越給他希望，他越滿意；建議敷衍、答非所問、太短或太直白戳破，他越不滿，嚴重時砸攤。"+
+  "劇情不要寫任何具體金額數字，香油錢與名聲由系統結算。"+
+  "只輸出 JSON：{\"story\":\"下場推演，3~5句，有畫面感好笑，不寫金額\",\"satisfaction\":滿意度0到100數字,\"tag\":\"一句話結果標籤如：大吉/破財消災/半信半疑/砸攤\",\"smash\":是否砸攤true或false,\"bringFriend\":是否帶朋友來true或false,\"thanks\":\"客人回來時說的一句話\"}";
+}
+function parseResult(text){
+ var d=parseJSON(text);
+ if(!d||!d.story)throw new Error("結果不完整");
+ var sat=clamp(Math.round(Number(d.satisfaction)||50),0,100);
+ var smash=!!d.smash||sat<15;
+ var pay=settlePay(guest.willingPay,sat,smash);
+ return {
+  story:String(d.story).slice(0,600),satisfaction:sat,pay:pay,
+  fameChange:settleFame(sat,smash),
+  tag:String(d.tag||(smash?"砸攤":"平安")).slice(0,12),
+  smash:smash,bringFriend:!!d.bringFriend&&!smash,
+  thanks:String(d.thanks||"").slice(0,120)
+ };
+}
+/* ===== 流程 ===== */
+function startStall(){
+ var el=document.getElementById("stallName");
+ var name=el?el.value.trim():"";
+ if(!name){alert("先幫你的算命攤取個名字，空白不行。");if(el)el.focus();return;}
+ S=newState(name);save();render();
+}
+function nextGuest(){
+ if(busy)return;busy=true;lastError=null;lastResult=null;render();
+ callAI(guestPrompt(),parseGuest).then(function(g){
+  guest=g;busy=false;render();
+ }).catch(function(e){
+  busy=false;lastError=describeAIError(e);render();
+ });
+}
+function submitAdvice(){
+ if(busy||!guest)return;
+ var el=document.getElementById("advice");
+ var advice=el?el.value.trim():"";
+ if(advice.length<4){alert("建議太短了，至少寫一句像樣的話術。");if(el)el.focus();return;}
+ busy=true;lastError=null;render();
+ callAI(resultPrompt(advice),parseResult).then(function(r){
+  applyResult(advice,r);busy=false;render();
+ }).catch(function(e){
+  busy=false;lastError=describeAIError(e);render();
+ });
+}
+function applyResult(advice,r){
+ var bonus=r.bringFriend?Math.round(r.pay*0.5):0;
+ S.money+=r.pay+bonus;
+ S.fame=clamp(S.fame+r.fameChange,0,100);
+ S.served++;
+ if(r.smash)S.smash++;else if(r.satisfaction>=70)S.praise++;
+ if(S.served%5===0)S.day++;
+ S.history.unshift({day:S.day,guest:guest.name,question:guest.question.slice(0,40),
+  advice:advice.slice(0,60),resultTag:r.tag,income:r.pay+bonus,satisfaction:r.satisfaction});
+ if(S.history.length>30)S.history.length=30;
+ r.bonus=bonus;
+ lastResult={guest:guest,result:r,advice:advice};
+ guest=null;save();
+}
+function upgrade(){
+ var next=LEVELS[S.level+1];
+ if(!next)return;
+ if(S.money<next.cost){alert("香油錢不夠，升級「"+next.name+"」要 "+next.cost+" 元。");return;}
+ S.money-=next.cost;S.level++;S.fame=clamp(S.fame+5,0,100);save();render();
+}
+function fillQuick(i){
+ var el=document.getElementById("advice");
+ if(el){el.value=QUICK[i];el.focus();}
+}
+/* ===== 畫面 ===== */
+function statsHTML(){
+ return '<div class="stats">'+
+  '<div class="stat"><b>🪙 '+S.money+'</b><span>香油錢</span></div>'+
+  '<div class="stat"><b>⭐ '+S.fame+'</b><span>名聲</span></div>'+
+  '<div class="stat"><b>'+esc(LEVELS[S.level].name)+'</b><span>攤位等級</span></div>'+
+  '<div class="stat"><b>第 '+S.day+' 天</b><span>接待 '+S.served+' 位</span></div>'+
+  '<div class="stat"><b>👍 '+S.praise+'</b><span>好評</span></div>'+
+  '<div class="stat"><b>💥 '+S.smash+'</b><span>砸攤</span></div></div>';
+}
+function render(){
+ var app=document.getElementById("app");
+ var h='<h1>🔮 AI算命攤</h1><div class="sub">客人與下場都由真 AI 即時生成，唬得越玄，賺得越多</div>';
+ if(!S){
+  h+='<div class="card"><label>幫你的算命攤取個名字</label>'+
+   '<input id="stallName" placeholder="例如：天機神算、鐵口直斷" maxlength="16">'+
+   '<button class="big" onclick="startStall()">開攤營業</button>'+
+   '<p style="font-size:13px;color:#6b5f86;line-height:1.6">玩法：AI 客人上門訴苦，你打字給算命建議，AI 推演他照做後的下場。滿意就付香油錢、帶朋友來；唬爛失敗可能被砸攤。賺錢升級攤位，名聲越高客人越有錢。</p></div>';
+  app.innerHTML=h;return;
+ }
+ h+='<div class="sub" style="font-size:16px">「'+esc(S.stallName)+'」· '+esc(LEVELS[S.level].name)+'</div>'+statsHTML();
+ if(retryWait){
+  h+='<div class="card err"><div id="retryStatus" style="white-space:pre-line">'+esc(retryText())+'</div>'+
+   '<button class="big" onclick="skipRetryWait()">不等了，立刻重試</button></div>';
+ }else if(busy){
+  h+='<div class="card loading"><span class="spin">☯️</span><br>'+(guest?"正在推演客人的下場…":"客人正在路上…")+'<br><span style="font-size:13px;opacity:.7">真 AI 生成中，約 10~40 秒</span></div>';
+ }else if(lastError){
+  h+='<div class="card err">⚠️ '+esc(lastError)+
+   '<button class="big" onclick="'+(guest?"submitAdvice()":"nextGuest()")+'">重新來一次</button></div>';
+  if(guest)h+=guestHTML();
+ }else if(lastResult){
+  var r=lastResult.result,g=lastResult.guest;
+  h+='<div class="card"><div class="gname">'+(r.smash?"💥 砸攤了！":"🎉 "+esc(r.tag))+'</div>'+
+   '<p class="result">'+esc(r.story)+'</p>'+
+   (r.thanks?'<div class="bubble">'+g.emoji+' '+esc(g.name)+'：「'+esc(r.thanks)+'」</div>':'')+
+   '<p>滿意度 <b>'+r.satisfaction+'</b> · 香油錢 <span class="delta '+(r.pay>0?"pos":"")+'">+'+r.pay+'</span>'+
+   (r.bonus?' · 帶朋友來再 <span class="delta pos">+'+r.bonus+'</span>':'')+
+   ' · 名聲 <span class="delta '+(r.fameChange>=0?"pos":"neg")+'">'+(r.fameChange>=0?"+":"")+r.fameChange+'</span></p>'+
+   '<button class="big" onclick="nextGuest()">迎接下一位客人</button></div>';
+ }else if(guest){
+  h+=guestHTML();
+ }else{
+  h+='<div class="card" style="text-align:center"><div style="font-size:44px">🪔</div>'+
+   '<p>攤位擺好了，香也點了。<br>今天的客人等級：<b>'+guestTier().label+'</b></p>'+
+   '<button class="big" onclick="nextGuest()">迎接客人</button></div>';
+ }
+ var next=LEVELS[S.level+1];
+ h+='<div class="row">'+(next?
+   '<button class="ghost" onclick="upgrade()">⬆️ 升級「'+next.name+'」（'+next.cost+' 元）</button>':
+   '<button class="ghost" disabled>已是最高等級「'+LEVELS[S.level].name+'」</button>')+
+   '<button class="ghost" onclick="resetGame()">重置</button></div>';
+ if(S.history.length){
+  h+='<div class="card hist"><b>📜 接待紀錄</b>'+S.history.map(function(x){
+   return '<div>第'+x.day+'天 · <b>'+esc(x.guest)+'</b>「'+esc(x.question)+'…」<br>你說：'+esc(x.advice)+'<br>結果：'+esc(x.resultTag)+'（滿意 '+x.satisfaction+'）· 收入 🪙'+x.income+'</div>';
+  }).join("")+'</div>';
+ }
+ h+='<div class="foot">客人、煩惱與下場都由真 AI（jarvisclaw auto/free 免費接口）即時生成，AI 連不上會誠實報錯重試，不用假資料。進度自動存檔。</div>';
+ app.innerHTML=h;
+}
+function guestHTML(){
+ return '<div class="card"><div class="guest"><div class="avatar">'+esc(guest.emoji)+'</div>'+
+  '<div><div class="gname">'+esc(guest.name)+'</div><div class="gmeta">'+guest.age+' 歲 · '+esc(guest.job)+
+  (guest.personality?' · '+esc(guest.personality):'')+'</div>'+
+  '<div class="pay">💰 '+(guest.tier?esc(guest.tier)+' · ':'')+'願付香油錢約 '+guest.willingPay+' 元</div></div></div>'+
+  '<div class="bubble">「'+esc(guest.question)+'」</div>'+
+  '<label style="margin-top:14px">大師，請開金口：</label>'+
+  '<textarea id="advice" placeholder="打字給他算命建議，越玄越貼合他的煩惱，他越買單…"></textarea>'+
+  '<div class="quick">'+QUICK.map(function(q,i){return '<button onclick="fillQuick('+i+')">'+esc(q.slice(0,14))+'…</button>';}).join("")+'</div>'+
+  '<button class="big" onclick="submitAdvice()">🔮 開示！</button></div>';
+}
+load();render();
+/* harness 用：暴露內部函式 */
+window.__game={get S(){return S;},get guest(){return guest;},startStall:startStall,nextGuest:nextGuest,
+ submitAdvice:submitAdvice,upgrade:upgrade,parseGuest:parseGuest,parseResult:parseResult,render:render,
+ guestTier:guestTier,settlePay:settlePay,settleFame:settleFame,LEVELS:LEVELS};
+</script></body></html>
